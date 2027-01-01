@@ -1,0 +1,72 @@
+name: Shopify Liquid synthetic symlink boundary PoC
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  symlink-poc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out pinned Shopify Liquid source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Shopify/liquid
+          ref: 7e1eba28cd217cb92b4024b8b2e715775a88997a
+          persist-credentials: false
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0.9"
+      - name: Verify source revision
+        shell: bash
+        run: |
+          actual="$(git rev-parse HEAD)"
+          printf 'checkout=%s\n' "$actual"
+          test "$actual" = "7e1eba28cd217cb92b4024b8b2e715775a88997a"
+          ruby --version
+      - name: Run isolated synthetic filesystem checks
+        shell: bash
+        run: |
+          ruby -Ilib <<'RUBY'
+          require "tmpdir"
+          require "liquid"
+
+          Dir.mktmpdir("liquid-symlink-poc-") do |base|
+            root = File.join(base, "templates")
+            Dir.mkdir(root)
+            outside = File.join(base, "synthetic-outside.liquid")
+            marker = "LIQUID_SYNTHETIC_OUTSIDE_MARKER_8c43f291"
+            File.write(outside, marker)
+            File.write(File.join(root, "inside.liquid"), "IN_ROOT_CONTROL")
+            link = File.join(root, "linked.liquid")
+            File.symlink(outside, link)
+
+            file_system = Liquid::LocalFileSystem.new(root)
+            raise "in-root control failed" unless file_system.read_template_file("inside") == "IN_ROOT_CONTROL"
+            puts "PASS: in-root template read"
+
+            begin
+              file_system.read_template_file("../synthetic-outside")
+              raise "direct relative traversal was accepted"
+            rescue Liquid::FileSystemError
+              puts "PASS: direct ../ traversal rejected"
+            end
+
+            begin
+              file_system.read_template_file(outside)
+              raise "absolute path was accepted"
+            rescue Liquid::FileSystemError
+              puts "PASS: absolute path rejected"
+            end
+
+            raise "symlink target is not outside the template root" unless File.realpath(link) == File.realpath(outside)
+            environment = Liquid::Environment.build(file_system: file_system)
+            rendered = Liquid::Template.parse('{% render "linked" %}', environment: environment).render!
+            raise "external marker was not returned through Liquid render" unless rendered == marker
+            puts "OBSERVED: symlink target outside templates was returned by public Liquid render"
+            puts "SYNTHETIC_MARKER=#{rendered}"
+            puts "template_root_realpath=#{File.realpath(root)}"
+            puts "symlink_target_realpath=#{File.realpath(link)}"
+          end
+          RUBY
