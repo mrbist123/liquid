@@ -38,8 +38,8 @@ jobs:
             outside = File.join(base, "synthetic-outside.liquid")
             marker = "LIQUID_SYNTHETIC_OUTSIDE_MARKER_8c43f291"
             File.write(outside, marker)
-            File.write(File.join(root, "inside.liquid"), "IN_ROOT_CONTROL")
-            link = File.join(root, "linked.liquid")
+            File.write(File.join(root, "_inside.liquid"), "IN_ROOT_CONTROL")
+            link = File.join(root, "_linked.liquid")
             File.symlink(outside, link)
 
             file_system = Liquid::LocalFileSystem.new(root)
